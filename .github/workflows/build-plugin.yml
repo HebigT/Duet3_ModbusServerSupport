@@ -1,0 +1,65 @@
+# Builds the Modbus Registers DWC plugin against DuetWebControl 3.7.1 and runs its unit tests.
+# The installable ZIP is attached to each run as the artifact "ModbusRegisters-plugin-<commit>": download it from the run's
+# Summary page, unzip it once (GitHub wraps artifacts in a zip), and install ModbusRegisters-<version>.zip in DWC under Settings > Plugins.
+
+name: Build plugin
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: plugin
+
+      # The plugin must be built inside the DWC version it will run in
+      - uses: actions/checkout@v7
+        with:
+          repository: Duet3D/DuetWebControl
+          ref: v3.7.1
+          path: dwc
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dwc/package-lock.json
+
+      - name: Unit tests
+        run: node --experimental-strip-types --test plugin/tests/*.test.ts
+
+      - name: Install DWC dependencies
+        working-directory: dwc
+        run: npm ci
+
+      - name: Type check and build the plugin
+        working-directory: dwc
+        run: node scripts/build-plugin.js "$GITHUB_WORKSPACE/plugin/ModbusRegisters"
+
+      - name: Collect the plugin
+        id: collect
+        run: |
+          set -eu
+          mkdir out
+          # Only the installable ZIP; the -srcmap.zip next to it is for decoding stack traces
+          find plugin/ModbusRegisters -maxdepth 1 -name "ModbusRegisters-*.zip" ! -name "*-srcmap.zip" -exec cp {} out/ \;
+          ls -l out
+          echo "short=$(git -C plugin rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ModbusRegisters-plugin-${{ steps.collect.outputs.short }}
+          path: out/
+          if-no-files-found: error

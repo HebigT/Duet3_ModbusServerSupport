@@ -1,0 +1,4 @@
+ModbusRegisters/dist/
+ModbusRegisters/pkg/
+ModbusRegisters/*.zip
+node_modules/

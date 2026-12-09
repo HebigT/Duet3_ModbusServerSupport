@@ -1,0 +1,11 @@
+{
+	"id": "ModbusRegisters",
+	"name": "Modbus Registers",
+	"author": "HebigT",
+	"version": "1.0.0",
+	"license": "GPL-3.0-or-later",
+	"homepage": "https://github.com/HebigT/Duet3_ModbusServerSupport",
+	"dwcVersion": "auto",
+	"rrfVersion": "3.7.1",
+	"tags": ["modbus", "plc", "registers"]
+}
