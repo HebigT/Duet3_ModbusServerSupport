@@ -71,9 +71,9 @@
 					<v-btn size="small" variant="tonal" prepend-icon="mdi-file-export" @click="exportCsv">Export CSV</v-btn>
 				</div>
 
-				<v-data-table :headers="headers" :items="rows" item-value="index" density="compact" hover
-							  v-model:items-per-page="itemsPerPage" :items-per-page-options="itemsPerPageOptions"
-							  no-data-text="No registers match">
+				<!-- Virtual scrolling: only the rows in view are created, so all 1024 registers scroll smoothly -->
+				<v-data-table-virtual :headers="headers" :items="rows" item-value="index" density="compact" hover fixed-header
+									  height="calc(100vh - 320px)" no-data-text="No registers match">
 					<template #item.address="{ item }">
 						<span class="mono">{{ item.address }}</span>
 					</template>
@@ -153,7 +153,8 @@
 							   icon="mdi-pencil" size="x-small" variant="text" title="Name the bits" :disabled="!canSave"
 							   @click="openBitNamesDialog(item.index)" />
 					</template>
-				</v-data-table>
+				</v-data-table-virtual>
+				<div class="text-caption text-medium-emphasis mt-1">{{ rows.length }} of {{ table.size }} shown</div>
 			</v-card-text>
 		</v-card>
 
@@ -225,8 +226,6 @@ const tableId = ref<TableId>("holdingRegisters");
 const table = computed(() => getTable(tableId.value));
 const search = ref<string | null>("");
 const namedOnly = ref(false);
-const itemsPerPage = ref(64);
-const itemsPerPageOptions = [32, 64, 128, 256, { value: -1, title: "All" }];
 
 const headers = computed(() => {
 	const h: Array<{ title: string, key: string, sortable: boolean, width?: string }> = [
@@ -253,15 +252,19 @@ interface Row {
 const rows = computed<Array<Row>>(() => {
 	const t = table.value;
 	const term = (search.value ?? "").trim().toLowerCase();
+	const filtering = namedOnly.value || term !== "";
+	const entries = filtering ? map.value.entries : null;		// only read the names when a filter needs them
 	const result: Array<Row> = [];
 	for (let index = 0; index < t.size; index++) {
 		const address = addressLabel(t, index);
-		const name = map.value.entries[address]?.name ?? "";
-		if (namedOnly.value && name === "") {
-			continue;
-		}
-		if (term !== "" && !address.includes(term) && String(index) !== term && !name.toLowerCase().includes(term)) {
-			continue;
+		if (entries !== null) {
+			const name = entries[address]?.name ?? "";
+			if (namedOnly.value && name === "") {
+				continue;
+			}
+			if (term !== "" && !address.includes(term) && String(index) !== term && !name.toLowerCase().includes(term)) {
+				continue;
+			}
 		}
 		result.push({ index, address });
 	}
@@ -318,7 +321,9 @@ async function poll() {
 	polling = true;
 	const polledTable = tableId.value;
 	try {
-		const statusResponse = await machineStore.request("GET", "rr_model", { key: "modbus", flags: "d1" });
+		// No depth flag: RRF counts the root of the object model as depth 1 even when a key is given, so "d1" returned an empty object.
+		// The register tables inside 'modbus' are limited to 16 entries each in this reply, so it stays small.
+		const statusResponse = await machineStore.request("GET", "rr_model", { key: "modbus" });
 		const s = statusResponse?.result;
 		if (s === null || s === undefined || typeof s !== "object") {
 			notSupported.value = true;
@@ -341,12 +346,26 @@ async function poll() {
 		if (array === null) {
 			throw new Error(`modbus.${polledTable} was not returned`);
 		}
-		values.value = array.map(v => (typeof v === "boolean") ? (v ? 1 : 0) : Number(v));
+		applyValues(array.map(v => (typeof v === "boolean") ? (v ? 1 : 0) : Number(v)));
 		pollError.value = null;
 	} catch (e) {
 		pollError.value = errorText(e);
 	} finally {
 		polling = false;
+	}
+}
+
+/** Copy new values into the existing array, touching only the entries that changed, so that Vue redraws only those rows */
+function applyValues(newValues: Array<number>) {
+	const current = values.value;
+	if (current.length !== newValues.length) {
+		values.value = newValues;
+		return;
+	}
+	for (let i = 0; i < newValues.length; i++) {
+		if (current[i] !== newValues[i]) {
+			current[i] = newValues[i];
+		}
 	}
 }
 
